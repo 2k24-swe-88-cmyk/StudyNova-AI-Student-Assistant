@@ -1,4 +1,4 @@
-import {isCloud,uid,today,computeStats,loadRows,saveRow,deleteRow,getSession,refreshSession,signIn,signUp,signOut,askTutor} from "./data.js";
+import {isCloud,uid,today,computeStats,loadRows,saveRow,deleteRow,getSession,refreshSession,signIn,signUp,signOut,askTutor,googleLogin,verifySignupCode,resendSignupCode,requestPasswordReset,handleAuthReturn,updateRecoveredPassword,hasRecoverySession,cancelRecovery} from "./data.js";
 const app=document.querySelector("#app"), editor=document.querySelector("#editor");
 const I={
  spark:"<path d='M12 2c0 5.5-4.5 10-10 10 5.5 0 10 4.5 10 10 0-5.5 4.5-10 10-10C16.5 12 12 7.5 12 2Z'/><path d='M19 3v4m-2-2h4'/>",
@@ -29,6 +29,7 @@ const icon=(name)=>'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" s
 const esc=(v)=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const nav=[["dashboard","Dashboard","dashboard"],["tasks","Assignments","tasks"],["notes","My notes","notes"],["flashcards","Flashcards","cards"],["focus","Focus timer","focus"],["tutor","AI tutor","spark"],["settings","Settings","settings"]];
 let view="dashboard",rows=[],student="Student",authMode="login",taskFilter="all",search="",flashIndex=0,flashFlipped=false,messages=[],chatBusy=false,chatError="",menuOpen=false,toastTimer,loading=true;
+let authEmail="",authNotice="",authBusy=false,lastResend=0;
 let timer={mode:"focus",total:1500,remaining:1500,running:false,endAt:0};
 const record=(kind,payload,id)=>({id:id||uid(),kind,payload,created_at:rows.find(r=>r.id===id)?.created_at||new Date().toISOString()});
 const get=(kind)=>rows.filter(r=>r.kind===kind);
@@ -46,7 +47,7 @@ function navTo(target){search="";menuOpen=false;view=nav.some(x=>x[0]===target)?
 function sidebar(){return '<aside class="sidebar'+(menuOpen?" open":"")+'">'+brand()+'<div class="nav-label">Workspace</div><nav class="nav-group" aria-label="Main navigation">'+nav.map(([key,label,ic])=>'<button class="nav-item '+(view===key?"active":"")+'" data-action="nav" data-view="'+key+'" '+(view===key?'aria-current="page"':"")+'>'+icon(ic)+label+'</button>').join("")+'</nav><div class="sidebar-bottom"><div class="side-promo"><div class="sparkle">'+icon("spark")+'</div><h3>Study smarter.</h3><p>Get help with concepts, quizzes and your study plan.</p>'+btn("Open AI tutor","open-tutor","pink small","spark")+'</div><div class="profile"><div class="avatar">'+esc(initials())+'</div><div class="profile-info"><strong>'+esc(student)+'</strong><small>'+(isCloud?"Student account":"Demo workspace")+'</small></div>'+ib(isCloud?"logout":"settings",isCloud?"logout":"open-settings","",isCloud?"Sign out":"Settings")+'</div></div></aside>'}
 function render(){
   if(loading){app.innerHTML='<div class="loading">Loading StudyNova…</div>';return}
-  if(isCloud&&!getSession()?.access_token){renderAuth();return}
+  if(isCloud&&(authMode==="reset"||!getSession()?.access_token)){renderAuth();return}
   let content=({dashboard:dashboard,tasks:tasks,notes:notes,flashcards:flashcards,focus:focus,tutor:tutor,settings:settings}[view]||dashboard)();
   app.innerHTML='<div class="shell">'+sidebar()+'<div class="mobile-overlay '+(menuOpen?"open":"")+'" data-action="menu"></div><main class="main"><header class="topbar"><div class="crumb">'+ib("menu","menu","","Open menu").replace('class="icon-btn"','class="icon-btn mobile-menu"')+'<span>Workspace /</span> <strong>'+esc(nav.find(n=>n[0]===view)?.[1]||"Dashboard")+'</strong></div><div class="top-actions"><span class="mode '+(isCloud?"live":"")+'"><span class="mode-dot"></span>'+(isCloud?"Cloud mode":"Local demo")+'</span><button data-action="open-settings" class="avatar" title="Settings" aria-label="Open settings" style="border:0">'+esc(initials())+'</button></div></header><div class="content">'+content+'</div></main></div>';
   if(view==="tutor"){const log=document.querySelector(".chat-log");if(log)log.scrollTop=log.scrollHeight}
@@ -68,7 +69,32 @@ const timeText=(secs)=>String(Math.floor(secs/60)).padStart(2,"0")+":"+String(se
 function focus(){const history=get("focus").sort((a,b)=>b.created_at.localeCompare(a.created_at));return pageHead("Focus timer","Make room for distraction-free learning.")+'<div class="focus-grid"><section class="panel timer-panel"><div class="filters">'+[["focus","25 min focus"],["short","5 min break"],["long","15 min break"]].map(([k,l])=>'<button class="filter '+(timer.mode===k?"active":"")+'" data-action="timer-mode" data-mode="'+k+'">'+l+'</button>').join("")+'</div><div class="timer-ring" id="timer-ring" style="--timer-pct:0%"><div class="timer-number"><span id="timer-text">'+timeText(timer.remaining)+'</span><small id="timer-label">'+(timer.running?"In progress":"Ready to begin")+'</small></div></div><div class="flash-actions">'+btn(timer.running?"Pause":"Start","timer-toggle","primary",timer.running?"pause":"play",'id="timer-button"')+btn("Reset","timer-reset","secondary","reset")+'</div></section><section class="panel"><div class="panel-head"><div><h2>Focus history</h2><p>Completed focus sessions</p></div></div>'+(history.length?history.slice(0,30).map(r=>'<div class="focus-history"><div><strong>'+esc(r.payload.minutes)+' min study session</strong><p>'+esc(labelDate(r.payload.date))+'</p></div><span class="pill low">Complete</span></div>').join(""):empty("No sessions yet","Your completed sessions will show here.",null,"","focus"))+'</section></div>'}
 function tutor(){const suggestions=[["Make a study plan","Make a study plan for today's revision."],["Practice with a quiz","Quiz me on a topic I choose."],["Summarize a lesson","Teach me how to summarize a lesson."],["Explain a concept","Help me understand a difficult concept."]];return pageHead("AI tutor","Your personal learning companion.","clear-chat","New chat","plus")+'<section class="panel chat-panel"><header class="chat-header"><div class="mini-orb"></div><div><h3>StudyNova AI</h3><p>'+(isCloud?"OpenRouter-powered tutor (requires setup)":"Guided demo · connect OpenRouter for live AI")+'</p></div></header><div class="chat-log" role="log" aria-live="polite">'+(messages.length?messages.map(m=>'<div class="message '+esc(m.role)+'">'+(m.role==="user"?'<div class="avatar">'+esc(initials())+'</div>':'<div class="mini-orb"></div>')+'<div class="bubble">'+esc(m.content)+'</div></div>').join(""):'<div class="chat-welcome"><div class="mini-orb"></div><h2>What are we learning today?</h2><p>Ask a question, plan a study session or practice what you already know.</p><div class="suggestions">'+suggestions.map(([l,q])=>btn(l,"suggest","secondary","spark",'data-prompt="'+esc(q)+'"')).join("")+'</div></div>')+(chatBusy?'<div class="message"><div class="mini-orb"></div><div class="bubble">Thinking…</div></div>':"")+(chatError?'<div class="form-msg" role="alert">'+esc(chatError)+'</div>':"")+'</div><form id="chat-form" class="composer"><div class="compose-inner"><textarea name="question" id="question" placeholder="Ask anything about your studies…" aria-label="Your question" maxlength="4000" rows="1" required '+(chatBusy?"disabled":"")+'></textarea><button class="button primary" type="submit" '+(chatBusy?"disabled":"")+'>'+icon("send")+'<span class="mobile-hide">Send</span></button></div><p>'+(isCloud?"AI may make mistakes. Verify important information.":"Demo replies are prewritten, not generated by AI.")+'</p></form></section>'}
 function settings(){return pageHead("Settings","Manage your workspace and connection options.")+'<div class="settings-grid"><section class="panel"><h2>Profile</h2><p>'+ (isCloud?"Signed in as "+esc(getSession()?.user?.email||"your account"):"Customize the name shown in your local demo.")+'</p>'+(isCloud?btn("Sign out","logout","secondary","logout"):'<form id="profile-form" class="form-grid"><label>Display name<input name="name" maxlength="60" required value="'+esc(student)+'"></label><button class="button primary" type="submit">Save profile</button></form>')+'</section><section class="panel"><h2>Connection status</h2><p>'+(isCloud?"Supabase configured. Your records use your signed-in account. Verify OpenRouter in AI Tutor.":"Local demo: data stays in this browser. Configure Supabase and OpenRouter using the included README for cloud data and live AI.")+'</p><span class="mode '+(isCloud?"live":"")+'"><span class="mode-dot"></span>'+(isCloud?"Supabase configured":"Offline demo")+'</span></section><section class="panel"><h2>Export your data</h2><p>Save your current assignments, notes, flashcards and focus sessions as a JSON backup.</p>'+btn("Export JSON","export","secondary","download")+'</section></div>'}
-function renderAuth(){app.innerHTML='<div class="auth-shell"><section class="auth-show"><h1>Your study goals, within reach.</h1><p>A place for assignments, notes, practice, focus and AI-powered help.</p>'+orb()+'</section><section class="auth-main"><div class="auth-card">'+brand()+'<h1>'+(authMode==="login"?"Welcome back":"Create an account")+'</h1><p>'+(authMode==="login"?"Sign in to your StudyNova workspace.":"Start your personal learning workspace.")+'</p><form id="auth-form" class="form-grid">'+(authMode==="signup"?'<label>Full name<input name="name" autocomplete="name" required maxlength="60"></label>':"")+'<label>Email address<input name="email" type="email" autocomplete="email" required></label><label>Password<input name="password" type="password" autocomplete="'+(authMode==="login"?"current-password":"new-password")+'" required minlength="6"></label><div id="auth-msg" class="form-msg" role="status"></div><button type="submit" class="button primary">'+(authMode==="login"?"Sign in":"Create account")+'</button></form><div class="switch">'+(authMode==="login"?'New here? <button data-action="auth-switch">Create account</button>':'Already have an account? <button data-action="auth-switch">Sign in</button>')+'</div></div></section></div>'}
+function renderAuth(){
+const modes={
+ login:["Welcome back","Sign in to your StudyNova workspace.","Sign in"],
+ signup:["Create an account","Start your personal learning workspace.","Create account"],
+ otp:["Verify your email","Enter the verification code sent to "+authEmail+", or use the link in your email.","Verify email"],
+ forgot:["Reset your password","Enter your account email to receive a secure reset link.","Send reset link"],
+ reset:["Choose a new password","Create a new password for your StudyNova account.","Update password"]
+};
+const [heading,description,submit]=modes[authMode]||modes.login;
+const email='<label>Email address<input name="email" type="email" autocomplete="email" required value="'+esc(authEmail)+'"></label>';
+const password='<label>'+(authMode==="reset"?"New password":"Password")+'<input name="password" type="password" autocomplete="'+(authMode==="login"?"current-password":"new-password")+'" required minlength="'+(authMode==="login"?6:8)+'"></label>';
+let fields="";
+if(authMode==="signup")fields='<label>Full name<input name="name" autocomplete="name" required maxlength="60"></label>'+email+password;
+else if(authMode==="login")fields=email+password+'<button type="button" class="auth-link forgot-link" data-action="auth-forgot">Forgot password?</button>';
+else if(authMode==="otp")fields='<label>Verification code<input name="otp" inputmode="numeric" autocomplete="one-time-code" required pattern="[0-9]{6,10}" maxlength="10" placeholder="Enter your email code"></label>';
+else if(authMode==="forgot")fields=email;
+else if(authMode==="reset")fields=password+'<label>Confirm password<input name="confirm" type="password" autocomplete="new-password" required minlength="8"></label>';
+const social=(authMode==="login"||authMode==="signup")?'<div class="auth-divider"><span>or</span></div><button type="button" class="button google-button" data-action="auth-google">Continue with Google</button>':"";
+const switcher=authMode==="login"?'New here? <button type="button" data-action="auth-signup">Create account</button><br><button type="button" data-action="auth-otp">Verify an existing account</button>':authMode==="signup"?'Already have an account? <button type="button" data-action="auth-login">Sign in</button>':authMode==="otp"?'<button type="button" data-action="auth-resend">Resend code</button> · <button type="button" data-action="auth-login">Back to sign in</button>':'<button type="button" data-action="auth-login">Back to sign in</button>';
+if(authMode==="otp"&&!authEmail)fields=email+fields;
+app.innerHTML='<div class="auth-shell"><section class="auth-show"><h1>Your study goals, within reach.</h1><p>A place for assignments, notes, practice, focus and AI-powered help.</p>'+orb()+'</section><section class="auth-main"><div class="auth-card">'+brand()+'<h1>'+esc(heading)+'</h1><p>'+esc(description.replace("sent to ,","sent to your email,"))+'</p><form id="auth-form" class="form-grid">'+fields+'<div id="auth-msg" class="form-msg" role="status">'+esc(authNotice)+'</div><button type="submit" class="button primary">'+submit+'</button></form>'+social+'<div class="switch">'+switcher+'</div><footer class="auth-footer"><a href="privacy.html">Privacy Policy</a><span>·</span><a href="terms.html">Terms of Service</a></footer></div></section></div>';
+}
+function changeAuth(mode){if(authBusy)return;cancelRecovery();authMode=mode;authNotice="";render()}
+function setAuthBusy(value){authBusy=value;document.querySelectorAll(".auth-card button").forEach(b=>b.disabled=value)}
+function authStatus(message){authNotice=message;const msg=document.querySelector("#auth-msg");if(msg)msg.textContent=message}
+
 function field(label,name,value="",type="text",extra=""){return '<label>'+esc(label)+'<input name="'+name+'" type="'+type+'" value="'+esc(value)+'" '+extra+'></label>'}
 function textField(label,name,value="",extra=""){return '<label>'+esc(label)+'<textarea name="'+name+'" '+extra+'>'+esc(value)+'</textarea></label>'}
 function openEditor(kind,r){const p=r?.payload||{}, title=(r?"Edit ":"New ")+({task:"assignment",note:"note",card:"flashcard"}[kind]);let fields="";
@@ -83,7 +109,13 @@ function updateTimer(){const t=document.querySelector("#timer-text"), ring=docum
 function setTimer(mode){const total={focus:1500,short:300,long:900}[mode];if(!total)return;timer={mode,total,remaining:total,running:false,endAt:0};render()}
 setInterval(async()=>{if(!timer.running)return;timer.remaining=Math.max(0,Math.ceil((timer.endAt-Date.now())/1000));updateTimer();if(timer.remaining!==0)return;timer.running=false;const mode=timer.mode,minutes=timer.total/60;if(mode==="focus"){try{await upsert(record("focus",{minutes,date:today()}));toast("Focus session completed and saved!")}catch(e){toast("Session completed, but could not save: "+e.message,true)}}else toast("Break complete. Ready to focus?");render()},250)
 async function sendMessage(question){question=question.trim();if(!question||chatBusy)return;messages.push({role:"user",content:question.slice(0,4000)});chatBusy=true;chatError="";render();try{const reply=await askTutor(messages);messages.push({role:"assistant",content:reply})}catch(e){chatError=e.message}finally{chatBusy=false;render();if(view==="tutor")document.querySelector("#question")?.focus()}}
-async function initialize(){loading=true;render();try{if(isCloud){const session=await refreshSession();if(session){student=session.user?.user_metadata?.full_name||session.user?.email?.split("@")[0]||"Student";rows=await loadRows()}else rows=[]}else{student=localStorage.getItem("studynova-name")||"Student";rows=await loadRows()}}catch(e){toast(e.message,true)}finally{view=nav.some(n=>n[0]===location.hash.slice(1))?location.hash.slice(1):"dashboard";loading=false;render()}}
+
+async function initialize(){loading=true;render();try{if(isCloud){
+ try{const returned=await handleAuthReturn();if(returned?.kind==="recovery"){authMode="reset";rows=[];return}if(returned?.kind==="email-link"){authMode="login";authNotice="If you have just confirmed your email, sign in with your password."}}catch(e){authNotice=e.message;authMode="login";}
+ if(authMode==="reset"&&hasRecoverySession())return;
+ const session=await refreshSession();if(session){student=session.user?.user_metadata?.full_name||session.user?.user_metadata?.name||session.user?.email?.split("@")[0]||"Student";rows=await loadRows()}else rows=[];
+}else{student=localStorage.getItem("studynova-name")||"Student";rows=await loadRows()}}catch(e){toast(e.message,true)}finally{view=nav.some(n=>n[0]===location.hash.slice(1))?location.hash.slice(1):"dashboard";loading=false;render()}}
+
 document.addEventListener("click",async e=>{const b=e.target.closest("[data-action]");if(!b)return;const a=b.dataset.action,id=b.dataset.id,r=rows.find(x=>x.id===id);try{
 if(a==="nav")navTo(b.dataset.view);
 else if(a.startsWith("open-"))navTo(a.slice(5));
@@ -104,7 +136,17 @@ else if(a==="timer-reset"){setTimer(timer.mode);toast("Timer reset.")}
 else if(a==="timer-toggle"){if(timer.running){timer.remaining=Math.max(0,Math.ceil((timer.endAt-Date.now())/1000));timer.running=false}else{if(timer.remaining===0)timer.remaining=timer.total;timer.endAt=Date.now()+1000*timer.remaining;timer.running=true}render()}
 else if(a==="suggest")await sendMessage(b.dataset.prompt);
 else if(a==="clear-chat"){if(!chatBusy){messages=[];chatError="";render()}else toast("Wait for the current reply.")}
-else if(a==="auth-switch"){authMode=authMode==="login"?"signup":"login";render()}
+else if(a==="auth-login")changeAuth("login");
+else if(a==="auth-signup")changeAuth("signup");
+else if(a==="auth-forgot"){authEmail=document.querySelector('#auth-form input[name="email"]')?.value.trim()||authEmail;changeAuth("forgot")}
+else if(a==="auth-otp"){authEmail=document.querySelector('#auth-form input[name="email"]')?.value.trim()||authEmail;changeAuth("otp")}
+else if(a==="auth-google"){if(authBusy)return;setAuthBusy(true);try{await googleLogin()}catch(e){authStatus(e.message);setAuthBusy(false)}}
+else if(a==="auth-resend"){
+ if(authBusy)return;const email=authEmail||document.querySelector('#auth-form input[name="email"]')?.value.trim();
+ if(!email||!/^\S+@\S+\.\S+$/.test(email)){authStatus("Enter your email address first.");return}
+ if(Date.now()-lastResend<60000){authStatus("Please wait 60 seconds before requesting another email.");return}
+ setAuthBusy(true);try{await resendSignupCode(email);lastResend=Date.now();authStatus("If your account is awaiting confirmation, check your inbox for a new code.")}catch(e){authStatus(e.message)}finally{setAuthBusy(false)}
+}
 else if(a==="logout"){await signOut();messages=[];rows=[];setTimer("focus");authMode="login";render()}
 else if(a==="export"){const blob=new Blob([JSON.stringify({exportedAt:new Date().toISOString(),records:rows.map(({id,kind,payload,created_at})=>({id,kind,payload,created_at}))},null,2)],{type:"application/json"});const url=URL.createObjectURL(blob);const link=document.createElement("a");link.href=url;link.download="studynova-backup-"+today()+".json";link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);toast("Backup downloaded.")}
 }catch(e){toast(e.message,true)}})
@@ -115,7 +157,20 @@ if(f.id==="record-form"){const kind=f.dataset.kind,id=f.dataset.id;const existin
 await upsert(record(kind,payload,id||undefined));if(kind==="card"&&!id){flashIndex=0;flashFlipped=false}editor.close();toast("Saved successfully.");render()}
 else if(f.id==="profile-form"){const name=String(data.name||"").trim();if(!name)throw new Error("Enter a display name.");localStorage.setItem("studynova-name",name);student=name;render();toast("Profile updated.")}
 else if(f.id==="chat-form")await sendMessage(String(data.question||""));
-else if(f.id==="auth-form"){const email=String(data.email||"").trim(),password=String(data.password||"");let res;if(authMode==="login")res=await signIn(email,password);else{res=await signUp(email,password,String(data.name||"").trim());if(!res.access_token){document.querySelector("#auth-msg").textContent="Check your email and verify your account, then sign in.";return}}await initialize()}
+else if(f.id==="auth-form"){
+ if(authBusy)return;
+ setAuthBusy(true);
+ try{
+  const email=String(data.email||authEmail||"").trim(),password=String(data.password||"");
+  if(email)authEmail=email;
+  authNotice="";
+  if(authMode==="login"){await signIn(email,password);authEmail="";await initialize()}
+  else if(authMode==="signup"){const res=await signUp(email,password,String(data.name||"").trim());if(res.access_token){authMode="login";authEmail="";await initialize()}else{authMode="otp";lastResend=Date.now();render();}}
+  else if(authMode==="otp"){await verifySignupCode(email,String(data.otp||"").trim());authMode="login";authEmail="";await initialize()}
+  else if(authMode==="forgot"){await requestPasswordReset(email);authStatus("If an account exists, a reset link has been sent. Open it in this same browser.")}
+  else if(authMode==="reset"){if(password!==String(data.confirm||""))throw new Error("Passwords do not match.");await updateRecoveredPassword(password);authMode="login";authNotice="Password updated. Sign in with your new password.";render()}
+ }catch(e){authStatus(e.message)}finally{setAuthBusy(false)}
+}
 }catch(err){const msg=f.querySelector(".form-msg");if(msg)msg.textContent=err.message;else toast(err.message,true)}finally{if(submit)submit.disabled=false}})
 document.addEventListener("keydown",e=>{if(e.target.id==="question"&&e.key==="Enter"&&!e.shiftKey){e.preventDefault();e.target.form.requestSubmit()}})
 window.addEventListener("popstate",()=>{view=nav.some(n=>n[0]===location.hash.slice(1))?location.hash.slice(1):"dashboard";menuOpen=false;search="";render()});

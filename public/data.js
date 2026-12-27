@@ -74,3 +74,69 @@ export function demoReply(input) {
   if(q.includes("summar"))return "Demo summary framework:\n1. Identify the main idea.\n2. Note 3–5 key concepts.\n3. Explain them in your own words.\n4. Add a practical example.\n\nConnect OpenRouter to summarize your own material.";
   return "This is a guided demo response, not a live AI answer. Try asking for a study plan, a quiz, or a summary framework. Once OpenRouter and Supabase are configured, I can answer specific academic questions in detail.";
 }
+
+// Auth extensions. Google secrets remain in Supabase; only the public key is used here.
+const flowKey = "studynova-pkce-v1";
+const pendingLifetime = 60 * 60 * 1000;
+let recoverySession = null;
+const post = body => ({method:"POST",body:JSON.stringify(body)});
+const base64url = bytes => btoa(String.fromCharCode(...bytes)).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
+async function beginFlow(kind) {
+  const verifier=base64url(crypto.getRandomValues(new Uint8Array(32)));
+  const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(verifier));
+  const challenge=base64url(new Uint8Array(digest));
+  localStorage.setItem(flowKey,JSON.stringify({kind,verifier,created:Date.now()}));
+  return {code_challenge:challenge,code_challenge_method:"s256"};
+}
+const redirectUrl=()=>location.origin;
+export async function googleLogin() {
+  const challenge=await beginFlow("google");
+  const params=new URLSearchParams({provider:"google",redirect_to:redirectUrl(),scopes:"openid email profile",...challenge});
+  location.assign(base+"/auth/v1/authorize?"+params);
+}
+export async function verifySignupCode(email,token) {
+  const s=await request("/auth/v1/verify",post({email,token,type:"email"}));
+  if(!s?.access_token || !s?.refresh_token)throw new Error("Verification did not return a session. Please sign in.");
+  return storeSession(s);
+}
+export async function resendSignupCode(email) {
+  await request("/auth/v1/resend",post({email,type:"signup"}));
+}
+export async function requestPasswordReset(email) {
+  const challenge=await beginFlow("recovery");
+  try{await request("/auth/v1/recover?"+new URLSearchParams({redirect_to:redirectUrl()}),post({email,...challenge}));}
+  catch(e){localStorage.removeItem(flowKey);throw e}
+}
+export function hasRecoverySession(){return Boolean(recoverySession)}
+export async function updateRecoveredPassword(password) {
+  if(!recoverySession?.access_token)throw new Error("Please request a new password reset link.");
+  await request("/auth/v1/user",{method:"PUT",body:JSON.stringify({password})},recoverySession.access_token);
+  try {await request("/auth/v1/logout?scope=local",{method:"POST"},recoverySession.access_token)}catch{}
+  recoverySession=null;
+  storeSession(null);
+}
+export function cancelRecovery(){recoverySession=null;}
+export async function handleAuthReturn() {
+  const url=new URL(location.href);
+  const query=url.searchParams, fragment=new URLSearchParams(url.hash.slice(1));
+  const code=query.get("code"), error=query.get("error")||fragment.get("error");
+  const hasImplicit=fragment.has("access_token")||fragment.has("refresh_token");
+  if(!code&&!error&&!hasImplicit)return null;
+  // Never accept tokens injected in the URL fragment as a login session.
+  for(const key of ["code","error","error_code","error_description"])query.delete(key);
+  url.hash="";
+  history.replaceState(null,"",url.pathname+url.search);
+  if(error){localStorage.removeItem(flowKey);throw new Error("Authentication could not be completed. Please try again.")}
+  if(hasImplicit&&!code)return {kind:"email-link"};
+  const pending=readJson(localStorage,flowKey,null);
+  localStorage.removeItem(flowKey);
+  if(!pending?.verifier||!["google","recovery"].includes(pending.kind)||Date.now()-pending.created>pendingLifetime)
+    throw new Error("This login or reset link has expired. Start again in this browser.");
+  const session=await request("/auth/v1/token?grant_type=pkce",post({auth_code:code,code_verifier:pending.verifier}));
+  if(!session?.access_token||!session?.refresh_token)throw new Error("Could not complete authentication.");
+  if(pending.kind==="recovery"){
+    storeSession(null);recoverySession=session;return {kind:"recovery"};
+  }
+  storeSession(session);
+  return {kind:"google"};
+}
