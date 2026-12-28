@@ -61,11 +61,11 @@ export async function saveRow(row,rows) {
   return result[0];
 }
 export async function deleteRow(id,rows){if(!isCloud){saveDemoRows(rows.filter(r=>r.id!==id));return}await request("/rest/v1/student_records?id=eq."+encodeURIComponent(id),{method:"DELETE"},await token())}
-export async function askTutor(messages) {
+export async function askTutor(messages,owner,attachment=null,options={}) {
   if(!isCloud)return demoReply(messages.at(-1)?.content||"");
-  const res=await fetch(config.chatEndpoint||"/api/chat",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+await token()},body:JSON.stringify({messages:messages.slice(-16)})});
+  const res=await fetch(config.chatEndpoint||"/api/chat",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+(owner?(await tutorSession(owner)).access_token:await token())},body:JSON.stringify({messages:tutorContext(messages),...(attachment?{attachment}:{}),...(options.research?{searchMode:"auto"}:{})})});
   let data;try{data=await res.json()}catch{throw new Error("AI endpoint is unavailable. Check deployment configuration.")}
-  if(!res.ok)throw new Error(data.error||"AI request failed.");return data.reply;
+  if(!res.ok)throw new Error(data.error||"AI request failed.");return options.research?{reply:data.reply,sources:data.sources,researchStatus:data.researchStatus,noFile:data.noFile}:data.reply;
 }
 export function demoReply(input) {
   const q=input.toLowerCase();
@@ -139,4 +139,60 @@ export async function handleAuthReturn() {
   }
   storeSession(session);
   return {kind:"google"};
+}
+
+// StudyNova tutor history v2
+const tutorDemoKey = "studynova-demo-chats-v2";
+async function tutorSession(owner) {
+  const session = await refreshSession();
+  if (!owner || !session?.access_token || session.user?.id !== owner)
+    throw new Error("Your session changed. Please sign in again.");
+  return session;
+}
+export async function loadTutorChats(owner) {
+  if (!isCloud) return readJson(localStorage, tutorDemoKey, []);
+  const s = await tutorSession(owner);
+  return request("/rest/v1/tutor_chats?select=id,title,messages,updated_at&order=updated_at.desc&limit=100", {}, s.access_token);
+}
+export async function saveTutorChat(chat, owner) {
+  const entry = {id:chat.id, title:chat.title, messages:chat.messages, updated_at:chat.updated_at};
+  if (!isCloud) {
+    const old = readJson(localStorage,tutorDemoKey,[]);
+    localStorage.setItem(tutorDemoKey,JSON.stringify([entry,...old.filter(c=>c.id!==entry.id)]));
+    return entry;
+  }
+  const s = await tutorSession(owner);
+  const result = await request("/rest/v1/tutor_chats?on_conflict=id", {
+    method:"POST", headers:{Prefer:"resolution=merge-duplicates,return=representation"},
+    body:JSON.stringify({...entry,user_id:s.user.id})
+  },s.access_token);
+  if (!result?.[0]) throw new Error("Chat was not saved.");
+  return result[0];
+}
+export async function deleteTutorChat(id, owner) {
+  if (!isCloud) {
+    const old = readJson(localStorage,tutorDemoKey,[]);
+    localStorage.setItem(tutorDemoKey,JSON.stringify(old.filter(c=>c.id!==id)));
+    return;
+  }
+  const s = await tutorSession(owner);
+  await request("/rest/v1/tutor_chats?id=eq."+encodeURIComponent(id),{method:"DELETE"},s.access_token);
+}
+export function tutorContext(messages) {
+  const recent=[];
+  for (const m of messages.slice(-16).reverse()) {
+    if (!["user","assistant"].includes(m?.role) || typeof m.content!=="string" || !m.content.trim()) continue;
+    const next=[{role:m.role,content:m.content.slice(0,4000)},...recent];
+    if (JSON.stringify({messages:next}).length>39000) break;
+    recent.unshift(next[0]);
+  }
+  return recent;
+}
+
+export async function updateDisplayName(name,owner){
+ if(typeof name!=="string"||!name.trim()||name.length>60)throw Error("Enter a name of up to 60 characters.");
+ const s=await tutorSession(owner);
+ const u=await request("/auth/v1/user",{method:"PUT",body:JSON.stringify({data:{full_name:name.trim()}})},s.access_token);
+ if(u?.id!==owner||getSession()?.user?.id!==owner)throw Error("Your session changed. Please sign in again.");
+ storeSession({...getSession(),user:u});return u;
 }

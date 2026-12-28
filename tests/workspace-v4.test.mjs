@@ -1,0 +1,7 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {readStudyAttachment,fileKind,boundedText,checkDocxZip} from "../public/attachments.js";
+import fs from "node:fs";
+import vm from "node:vm";
+test("Plain text attachment extraction and limit",async()=>{const f=new File(["Chapter 1: momentum and force"],"notes.txt",{type:"text/plain"});const a=await readStudyAttachment(f);assert.equal(a.kind,"text");assert.equal(a.text,"Chapter 1: momentum and force");assert.equal(boundedText("a".repeat(11000)).text.length,10000);assert.throws(()=>fileKind(new File(["x"],"test.exe")),/Supported/);assert.throws(()=>checkDocxZip(new ArrayBuffer(50)),/Invalid/)});
+test("Profile and light-only upload menu are rendered",()=>{const html={innerHTML:""};const context=vm.createContext({document:{querySelector:()=>html,addEventListener:()=>{}},window:{addEventListener:()=>{}},setInterval:()=>{},isCloud:true,console,getSession:()=>({user:{id:"a",email:"test@example.com",email_confirmed_at:"now"}})});const code=fs.readFileSync(new URL("../public/app.js",import.meta.url),"utf8").replace(/^import[^\n]+\n/,"").replace(/initialize\(\);\s*$/,"");vm.runInContext(code,context);assert.match(vm.runInContext("settings()",context),/Upload photo/);assert.doesNotMatch(vm.runInContext("settings()",context),/data-theme="dark"|theme-choice/);assert.match(vm.runInContext("tutor()",context),/id="tutor-file"/);vm.runInContext("renderAuth()",context);assert.doesNotMatch(html.innerHTML,/theme-toggle/)});

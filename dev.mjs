@@ -3,12 +3,12 @@ import {readFile} from "node:fs/promises";
 import {resolve,extname,sep} from "node:path";
 import {onRequestPost,onRequestGet} from "./functions/api/chat.js";
 const publicDir=resolve("public");
-const mime={".html":"text/html; charset=utf-8",".css":"text/css; charset=utf-8",".js":"text/javascript; charset=utf-8",".svg":"image/svg+xml",".ttf":"font/ttf",".json":"application/json"};
+const mime={".html":"text/html; charset=utf-8",".css":"text/css; charset=utf-8",".js":"text/javascript; charset=utf-8",".mjs":"text/javascript; charset=utf-8",".wasm":"application/wasm",".svg":"image/svg+xml",".ttf":"font/ttf",".json":"application/json"};
 const server=http.createServer(async(req,res)=>{
   try{
     const url=new URL(req.url,"http://localhost");
     if(url.pathname==="/api/chat"){
-      const chunks=[];let size=0;for await(const chunk of req){size+=chunk.length;if(size>50000){res.writeHead(413);res.end("Too large");return}chunks.push(chunk)}
+      const chunks=[];let size=0;for await(const chunk of req){size+=chunk.length;if(size>1100000){res.writeHead(413);res.end("Too large");return}chunks.push(chunk)}
       const request=new Request(url,{method:req.method,headers:req.headers,...(req.method==="POST"?{body:Buffer.concat(chunks)}:{})});
       const response=await (req.method==="POST"?onRequestPost:onRequestGet)({request,env:process.env});
       res.writeHead(response.status,Object.fromEntries(response.headers));res.end(Buffer.from(await response.arrayBuffer()));return;
