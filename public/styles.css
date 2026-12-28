@@ -23,3 +23,24 @@
 .auth-footer a{color:inherit;text-decoration:underline;text-underline-offset:3px}
 .auth-card button:disabled{opacity:.6;cursor:wait}
 .auth-card input[name="otp"]{font-size:1.1rem;letter-spacing:.13em;font-variant-numeric:tabular-nums}
+
+/* StudyNova AI Markdown formatting v1 */
+.message.assistant{min-width:0;max-width:94%}
+.message.assistant .bubble{white-space:normal;min-width:0;max-width:100%;overflow-wrap:anywhere;line-height:1.65;padding:15px 18px}
+.message.assistant .bubble p{margin:0 0 10px}
+.message.assistant .bubble h3,.message.assistant .bubble h4,.message.assistant .bubble h5,.message.assistant .bubble h6{font-weight:700;line-height:1.35;margin:18px 0 8px}
+.message.assistant .bubble ul,.message.assistant .bubble ol{padding-left:1.5em;margin:8px 0 14px}
+.message.assistant .bubble ul{list-style:disc}
+.message.assistant .bubble ol{list-style:decimal}
+.message.assistant .bubble code{font-family:Consolas,monospace;background:#ebe4f2;color:#72254f;border-radius:4px;padding:2px 5px}
+.message.assistant .bubble .tutor-code-block{background:#171b34;color:#edf0ff;border-radius:10px;overflow:hidden;margin:12px 0 16px;max-width:100%}
+.message.assistant .bubble .tutor-code-label{padding:7px 12px;background:#272c48;color:#c4c8df;font-size:.76rem}
+.message.assistant .bubble pre{max-width:100%;padding:14px;margin:0;overflow-x:auto;white-space:pre;overflow-wrap:normal;line-height:1.6;tab-size:4}
+.message.assistant .bubble pre code{color:inherit;background:none;padding:0;white-space:inherit}
+.tutor-table-wrap{overflow-x:auto;max-width:100%;margin:12px 0}
+.tutor-table-wrap table{border-collapse:collapse;width:100%;font-size:.9em}
+.tutor-table-wrap td,.tutor-table-wrap th{border:1px solid #ddd5e6;padding:8px;text-align:left}
+.tutor-table-wrap th{background:#ece6f3}
+.message.assistant .bubble>*:first-child{margin-top:0}
+.message.assistant .bubble>*:last-child{margin-bottom:0}
+@media(max-width:740px){.message.assistant{max-width:97%}.message.assistant .bubble{padding:12px}}

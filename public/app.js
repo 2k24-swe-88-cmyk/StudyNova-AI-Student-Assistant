@@ -67,7 +67,64 @@ function flashcards(){const all=get("card");if(flashIndex>=all.length)flashIndex
 return pageHead("Flashcards","Build knowledge with active recall.","add-card","New flashcard")+(r?'<div class="flash-layout"><div><div class="panel flash-study" role="region" aria-label="Current flashcard" id="flash-study"><p>'+esc(r.payload.subject||"General")+' · '+(flashIndex+1)+' / '+all.length+'</p><h2>'+esc(flashFlipped?r.payload.answer:r.payload.question)+'</h2><p class="hint">'+(flashFlipped?"Answer":"Question")+'</p></div><div class="flash-actions">'+btn("Previous","prev-card","secondary")+btn(flashFlipped?"Show question":"Reveal answer","flip","primary")+btn("Next","next-card","secondary")+'</div><div class="flash-actions">'+btn(r.payload.known?"Mark for review":"Mark mastered","master-card","secondary","check", 'data-id="'+esc(r.id)+'"')+'</div></div><div class="panel"><h2>Review progress</h2><div class="progress-wrap" style="margin-top:15px"><div class="ring-chart" style="--pct:'+Math.round(known/all.length*100)+'%"><div class="ring-text">'+Math.round(known/all.length*100)+'%<small>Mastered</small></div></div></div><p>'+known+' of '+all.length+' cards mastered.</p><div class="bar"><span style="width:'+Math.round(known/all.length*100)+'%"></span></div></div></div><h2 class="section-title">Your deck</h2><div class="cards-grid">'+all.map(c=>'<article class="panel flash-card"><span class="pill '+(c.payload.known?"low":"")+'">'+(c.payload.known?"Mastered":esc(c.payload.subject||"General"))+'</span><h3>'+esc(c.payload.question)+'</h3><p>'+esc(c.payload.answer)+'</p><div class="note-footer"><button class="button ghost small" data-action="study-card" data-id="'+esc(c.id)+'">Study</button><div class="task-actions">'+ib("edit","edit",c.id,"Edit card")+ib("trash","delete",c.id,"Delete card")+'</div></div></article>').join("")+'</div>':empty("Your deck is empty","Create question-and-answer cards to practice.","add-card","New flashcard","cards"))}
 const timeText=(secs)=>String(Math.floor(secs/60)).padStart(2,"0")+":"+String(secs%60).padStart(2,"0");
 function focus(){const history=get("focus").sort((a,b)=>b.created_at.localeCompare(a.created_at));return pageHead("Focus timer","Make room for distraction-free learning.")+'<div class="focus-grid"><section class="panel timer-panel"><div class="filters">'+[["focus","25 min focus"],["short","5 min break"],["long","15 min break"]].map(([k,l])=>'<button class="filter '+(timer.mode===k?"active":"")+'" data-action="timer-mode" data-mode="'+k+'">'+l+'</button>').join("")+'</div><div class="timer-ring" id="timer-ring" style="--timer-pct:0%"><div class="timer-number"><span id="timer-text">'+timeText(timer.remaining)+'</span><small id="timer-label">'+(timer.running?"In progress":"Ready to begin")+'</small></div></div><div class="flash-actions">'+btn(timer.running?"Pause":"Start","timer-toggle","primary",timer.running?"pause":"play",'id="timer-button"')+btn("Reset","timer-reset","secondary","reset")+'</div></section><section class="panel"><div class="panel-head"><div><h2>Focus history</h2><p>Completed focus sessions</p></div></div>'+(history.length?history.slice(0,30).map(r=>'<div class="focus-history"><div><strong>'+esc(r.payload.minutes)+' min study session</strong><p>'+esc(labelDate(r.payload.date))+'</p></div><span class="pill low">Complete</span></div>').join(""):empty("No sessions yet","Your completed sessions will show here.",null,"","focus"))+'</section></div>'}
-function tutor(){const suggestions=[["Make a study plan","Make a study plan for today's revision."],["Practice with a quiz","Quiz me on a topic I choose."],["Summarize a lesson","Teach me how to summarize a lesson."],["Explain a concept","Help me understand a difficult concept."]];return pageHead("AI tutor","Your personal learning companion.","clear-chat","New chat","plus")+'<section class="panel chat-panel"><header class="chat-header"><div class="mini-orb"></div><div><h3>StudyNova AI</h3><p>'+(isCloud?"AI-powered study assistant":"Guided demo · connect OpenRouter for live AI")+'</p></div></header><div class="chat-log" role="log" aria-live="polite">'+(messages.length?messages.map(m=>'<div class="message '+esc(m.role)+'">'+(m.role==="user"?'<div class="avatar">'+esc(initials())+'</div>':'<div class="mini-orb"></div>')+'<div class="bubble">'+esc(m.content)+'</div></div>').join(""):'<div class="chat-welcome"><div class="mini-orb"></div><h2>What are we learning today?</h2><p>Ask a question, plan a study session or practice what you already know.</p><div class="suggestions">'+suggestions.map(([l,q])=>btn(l,"suggest","secondary","spark",'data-prompt="'+esc(q)+'"')).join("")+'</div></div>')+(chatBusy?'<div class="message"><div class="mini-orb"></div><div class="bubble">Thinking…</div></div>':"")+(chatError?'<div class="form-msg" role="alert">'+esc(chatError)+'</div>':"")+'</div><form id="chat-form" class="composer"><div class="compose-inner"><textarea name="question" id="question" placeholder="Ask anything about your studies…" aria-label="Your question" maxlength="4000" rows="1" required '+(chatBusy?"disabled":"")+'></textarea><button class="button primary" type="submit" '+(chatBusy?"disabled":"")+'>'+icon("send")+'<span class="mobile-hide">Send</span></button></div><p>'+(isCloud?"AI may make mistakes. Verify important information.":"Demo replies are prewritten, not generated by AI.")+'</p></form></section>'}
+function renderTutorMarkdown(input) {
+  const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+  function inline(s){
+    let result="",from=0;
+    for(const m of s.matchAll(/`([^`\n]+)`|\*\*([^*\n]+)\*\*|__([^_\n]+)__|\*([^*\n]+)\*/g)){
+      result+=esc(s.slice(from,m.index));
+      result+=m[1]!==undefined?"<code>"+esc(m[1])+"</code>":m[4]!==undefined?"<em>"+esc(m[4])+"</em>":"<strong>"+esc(m[2]??m[3])+"</strong>";
+      from=m.index+m[0].length;
+    }
+    return result+esc(s.slice(from));
+  }
+
+  const lines=String(input??"").replace(/\r\n?/g,"\n").split("\n"),out=[];
+  const fence=/^\s*(`{3,}|~{3,})\s*([\w+#.-]*)\s*$/;
+  const h=/^\s*(#{1,6})\s+(.+)$/;
+  const li=/^\s*([-+*]|\d+[.)])\s+(.+)$/;
+  const cells=s=>s.trim().replace(/^\|/,"").replace(/\|$/,"").split("|").map(s=>s.trim());
+  const table=i=>lines[i]?.includes("|")&&lines[i+1]?.includes("|")&&cells(lines[i+1]).every(s=>/^:?-{3,}:?$/.test(s))&&cells(lines[i]).length===cells(lines[i+1]).length;
+  let i=0;
+
+  while(i<lines.length){
+    const l=lines[i],f=l.match(fence),hd=l.match(h),item=l.match(li);
+    if(!l.trim()){i++;continue;}
+
+    if(f){
+      const code=[];i++;
+      while(i<lines.length){
+        const end=lines[i].trim();
+        if(end.length>=f[1].length&&[...end].every(c=>c===f[1][0])){i++;break;}
+        code.push(lines[i++]);
+      }
+      out.push('<div class="tutor-code-block">'+(f[2]?'<div class="tutor-code-label">'+esc(f[2])+'</div>':'')+'<pre><code>'+esc(code.join("\n"))+'</code></pre></div>');
+    }else if(hd){
+      const n=Math.min(6,hd[1].length+2);
+      out.push("<h"+n+">"+inline(hd[2])+"</h"+n+">");i++;
+    }else if(/^\s*(---+|\*\*\*+|___+)\s*$/.test(l)){
+      out.push("<hr>");i++;
+    }else if(table(i)){
+      const head=cells(l),rows=[];i+=2;
+      while(i<lines.length&&lines[i].includes("|")&&cells(lines[i]).length===head.length){rows.push(cells(lines[i++]));}
+      out.push('<div class="tutor-table-wrap"><table><thead><tr>'+head.map(x=>'<th>'+inline(x)+'</th>').join("")+'</tr></thead><tbody>'+rows.map(r=>'<tr>'+r.map(x=>'<td>'+inline(x)+'</td>').join("")+'</tr>').join("")+'</tbody></table></div>');
+    }else if(item){
+      const ordered=/^\d/.test(item[1]),tag=ordered?"ol":"ul",items=[];
+      while(i<lines.length){
+        const m=lines[i].match(li);
+        if(!m||/^\d/.test(m[1])!==ordered)break;
+        items.push("<li>"+inline(m[2])+"</li>");i++;
+      }
+      out.push("<"+tag+">"+items.join("")+"</"+tag+">");
+    }else{
+      out.push("<p>"+inline(l)+"</p>");i++;
+    }
+  }
+  return out.join("");
+}
+
+function tutor(){const suggestions=[["Make a study plan","Make a study plan for today's revision."],["Practice with a quiz","Quiz me on a topic I choose."],["Summarize a lesson","Teach me how to summarize a lesson."],["Explain a concept","Help me understand a difficult concept."]];return pageHead("AI tutor","Your personal learning companion.","clear-chat","New chat","plus")+'<section class="panel chat-panel"><header class="chat-header"><div class="mini-orb"></div><div><h3>StudyNova AI</h3><p>'+(isCloud?"AI-powered study assistant":"Guided demo · connect OpenRouter for live AI")+'</p></div></header><div class="chat-log" role="log" aria-live="polite">'+(messages.length?messages.map(m=>'<div class="message '+esc(m.role)+'">'+(m.role==="user"?'<div class="avatar">'+esc(initials())+'</div>':'<div class="mini-orb"></div>')+'<div class="bubble">'+(m.role==="assistant"?renderTutorMarkdown(m.content):esc(m.content))+'</div></div>').join(""):'<div class="chat-welcome"><div class="mini-orb"></div><h2>What are we learning today?</h2><p>Ask a question, plan a study session or practice what you already know.</p><div class="suggestions">'+suggestions.map(([l,q])=>btn(l,"suggest","secondary","spark",'data-prompt="'+esc(q)+'"')).join("")+'</div></div>')+(chatBusy?'<div class="message"><div class="mini-orb"></div><div class="bubble">Thinking…</div></div>':"")+(chatError?'<div class="form-msg" role="alert">'+esc(chatError)+'</div>':"")+'</div><form id="chat-form" class="composer"><div class="compose-inner"><textarea name="question" id="question" placeholder="Ask anything about your studies…" aria-label="Your question" maxlength="4000" rows="1" required '+(chatBusy?"disabled":"")+'></textarea><button class="button primary" type="submit" '+(chatBusy?"disabled":"")+'>'+icon("send")+'<span class="mobile-hide">Send</span></button></div><p>'+(isCloud?"AI may make mistakes. Verify important information.":"Demo replies are prewritten, not generated by AI.")+'</p></form></section>'}
 function settings(){return pageHead("Settings","Manage your profile and study data.")+'<div class="settings-grid"><section class="panel"><h2>Profile</h2><p>'+ (isCloud?"Signed in as "+esc(getSession()?.user?.email||"your account"):"Customize the name shown in your local demo.")+'</p>'+(isCloud?btn("Sign out","logout","secondary","logout"):'<form id="profile-form" class="form-grid"><label>Display name<input name="name" maxlength="60" required value="'+esc(student)+'"></label><button class="button primary" type="submit">Save profile</button></form>')+'</section><section class="panel"><h2>Export your data</h2><p>Save your current assignments, notes, flashcards and focus sessions as a JSON backup.</p>'+btn("Export JSON","export","secondary","download")+'</section></div>'}
 function renderAuth(){
 const modes={
